@@ -6,6 +6,8 @@
 [![📦 Dataset](https://img.shields.io/badge/HuggingFace-Dataset_MetaWorld-orange)](https://huggingface.co/datasets/MINT-SJTU/Evo1_MetaWorld_Dataset/tree/main)  
 [![🌍 Website](https://img.shields.io/badge/Github-Website-green)](https://mint-sjtu.github.io/Evo-1.io/)  
 
+> **Intel GPU (XPU) inference:** Use the dedicated [`evo1-xpu` branch and quick start](https://github.com/MINT-SJTU/Evo-1/tree/evo1-xpu#run-on-intel-gpu-xpu) for installation, checkpoint download, and server/client usage. Thanks to the Intel team for contributing this support in [PR #44](https://github.com/MINT-SJTU/Evo-1/pull/44). XPU support has been validated for inference only; the CUDA workflow below remains on the default `evo1-flash` branch.
+
 ## 📰 News  
 - 🗓️ **2026-08-05** — Evo-1 is now supported in the **official [RLinf](https://github.com/RLinf/RLinf) framework** 🔥: full-parameter SFT and GRPO fine-tuning on the LIBERO simulator ([doc](https://rlinf.readthedocs.io/en/latest/rst_source/examples/embodied/evo1.html)).
 - 🗓️ **2026-07-21** — Released RoboTwin evaluation (Evo-1 policy plugin + 50 bimanual tasks). See [RoboTwin benchmark](#-robotwin-benchmark) part.
