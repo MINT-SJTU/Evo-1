@@ -9,6 +9,7 @@
 > **Intel GPU inference — `evo1-xpu` branch.** This branch adds PyTorch XPU inference, device selection, and optional `torch.compile` acceleration, contributed by the Intel team in [PR #44](https://github.com/MINT-SJTU/Evo-1/pull/44). Start with the [Intel GPU quick start](#run-on-intel-gpu-xpu).
 
 ## 📰 News  
+- 🗓️ **2026-12-09** — Thanks to the **Intel team** for contributing Intel GPU support! Evo-1 now supports inference on Intel GPUs through the PyTorch XPU backend. See the [`evo1-xpu` branch](https://github.com/MINT-SJTU/Evo-1/tree/evo1-xpu) and [setup and usage guide](https://github.com/MINT-SJTU/Evo-1/tree/evo1-xpu#run-on-intel-gpu-xpu).
 - 🗓️ **2026-08-05** — Evo-1 is now supported in the **official [RLinf](https://github.com/RLinf/RLinf) framework** 🔥: full-parameter SFT and GRPO fine-tuning on the LIBERO simulator ([doc](https://rlinf.readthedocs.io/en/latest/rst_source/examples/embodied/evo1.html)).
 - 🗓️ **2026-07-21** — Released RoboTwin evaluation (Evo-1 policy plugin + 50 bimanual tasks). See [RoboTwin benchmark](#-robotwin-benchmark) part.
 - 🗓️ **2026-07-20** — Release LIBERO-plus benchmark evaluation scripts and results. See [LIBERO-plus benchmark](#-libero-plus-benchmark) part.
