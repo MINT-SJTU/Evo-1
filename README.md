@@ -6,7 +6,7 @@
 [![📦 Dataset](https://img.shields.io/badge/HuggingFace-Dataset_MetaWorld-orange)](https://huggingface.co/datasets/MINT-SJTU/Evo1_MetaWorld_Dataset/tree/main)  
 [![🌍 Website](https://img.shields.io/badge/Github-Website-green)](https://mint-sjtu.github.io/Evo-1.io/)  
 
-> **Intel GPU inference — `evo1-xpu` branch.** This branch adds PyTorch XPU inference, device selection, and optional `torch.compile` acceleration, contributed by the Intel team in [PR #44](https://github.com/MINT-SJTU/Evo-1/pull/44). Start with the [Intel GPU quick start](#run-on-intel-gpu-xpu). The default [`evo1-flash`](https://github.com/MINT-SJTU/Evo-1/tree/evo1-flash) branch retains the existing CUDA workflow; [`evo1-lerobot`](https://github.com/MINT-SJTU/Evo-1/tree/evo1-lerobot) provides the LeRobot integration. XPU training has not been validated.
+> **Intel GPU inference — `evo1-xpu` branch.** This branch adds PyTorch XPU inference, device selection, and optional `torch.compile` acceleration, contributed by the Intel team in [PR #44](https://github.com/MINT-SJTU/Evo-1/pull/44). Start with the [Intel GPU quick start](#run-on-intel-gpu-xpu).
 
 ## 📰 News  
 - 🗓️ **2026-08-05** — Evo-1 is now supported in the **official [RLinf](https://github.com/RLinf/RLinf) framework** 🔥: full-parameter SFT and GRPO fine-tuning on the LIBERO simulator ([doc](https://rlinf.readthedocs.io/en/latest/rst_source/examples/embodied/evo1.html)).
