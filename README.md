@@ -6,6 +6,8 @@
 [![📦 Dataset](https://img.shields.io/badge/HuggingFace-Dataset_MetaWorld-orange)](https://huggingface.co/datasets/MINT-SJTU/Evo1_MetaWorld_Dataset/tree/main)  
 [![🌍 Website](https://img.shields.io/badge/Github-Website-green)](https://mint-sjtu.github.io/Evo-1.io/)  
 
+> **Intel GPU inference — `evo1-xpu` branch.** This branch adds PyTorch XPU inference, device selection, and optional `torch.compile` acceleration, contributed by the Intel team in [PR #44](https://github.com/MINT-SJTU/Evo-1/pull/44). Start with the [Intel GPU quick start](#run-on-intel-gpu-xpu). The default [`evo1-flash`](https://github.com/MINT-SJTU/Evo-1/tree/evo1-flash) branch retains the existing CUDA workflow; [`evo1-lerobot`](https://github.com/MINT-SJTU/Evo-1/tree/evo1-lerobot) provides the LeRobot integration. XPU training has not been validated.
+
 ## 📰 News  
 - 🗓️ **2026-08-05** — Evo-1 is now supported in the **official [RLinf](https://github.com/RLinf/RLinf) framework** 🔥: full-parameter SFT and GRPO fine-tuning on the LIBERO simulator ([doc](https://rlinf.readthedocs.io/en/latest/rst_source/examples/embodied/evo1.html)).
 - 🗓️ **2026-07-21** — Released RoboTwin evaluation (Evo-1 policy plugin + 50 bimanual tasks). See [RoboTwin benchmark](#-robotwin-benchmark) part.
@@ -37,11 +39,13 @@
 
 ## ⚙️ Installation
 
-Prepare the environment for Evo-1
+**Intel GPU users:** follow the complete [XPU quick start](#run-on-intel-gpu-xpu) below. The following installation is for CUDA.
+
+Prepare the environment for Evo-1 on CUDA:
 
 ```bash
 # Clone this repo
-git clone https://github.com/MINT-SJTU/Evo-1.git
+git clone --branch evo1-xpu https://github.com/MINT-SJTU/Evo-1.git
 
 cd Evo-1/
 
@@ -62,30 +66,112 @@ MAX_JOBS=64 pip install -v flash-attn --no-build-isolation
 
 ### Run on Intel GPU (XPU)
 
-Inference also runs on Intel GPUs through PyTorch's XPU backend. Install PyTorch for XPU and `Evo_1/requirements-xpu.txt` instead of the last two steps above (`requirements.txt` pins `torch==2.5.1`, and `flash-attn` is CUDA only):
+This branch runs the existing Evo-1 checkpoints on Intel GPUs through PyTorch's XPU backend. It adds device selection, an inference-server CLI, and optional compilation of the vision encoder, language model, and action sampler. Model architecture and training objectives are unchanged.
+
+#### 1. Prepare an Intel GPU machine and clone this branch
+
+The commands below use a Linux shell and Conda. Install the GPU driver for your supported Intel GPU by following the [PyTorch Intel GPU setup guide](https://docs.pytorch.org/docs/stable/notes/get_start_xpu.html) first. The contributor validated inference on an Intel Arc B580 (11.6 GB) with Python 3.12; other hardware and driver combinations need their own validation.
 
 ```bash
-pip install torch torchvision --index-url https://download.pytorch.org/whl/xpu
-pip install -r requirements-xpu.txt
+git clone --branch evo1-xpu https://github.com/MINT-SJTU/Evo-1.git
+cd Evo-1
+
+conda create -n Evo1_XPU python=3.12 -y
+conda activate Evo1_XPU
 ```
 
-The device is resolved to CUDA if it is available, then XPU, then the CPU, so the server and the benchmark clients run on an Intel GPU as they are. To choose the device yourself, pass `--device xpu` (or `cuda:0`, `cpu`) to the server:
+If you already have a clean checkout, use `git fetch origin` followed by `git switch evo1-xpu` instead of cloning again. **Keep the working directory at the repository root (`Evo-1/`) throughout steps 2–5.**
+
+#### 2. Install the XPU inference dependencies
+
+Use a fresh environment and the XPU requirements, which omit the CUDA-pinned PyTorch and training-only dependencies. FlashAttention is not required for this path; the model uses standard attention when it is absent.
 
 ```bash
-cd Evo_1
-python scripts/Evo1_server.py --ckpt-dir /path/to/Evo1_MetaWorld --device xpu \
-    --arm-key metaworld_robot --dataset-key metaworld_dataset
+python -m pip install --upgrade pip
+python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/xpu
+python -m pip install -r Evo_1/requirements-xpu.txt
+python -m pip install "huggingface_hub[cli]>=0.34,<1.0"
+python -m pip check
 ```
 
-`--compile` turns on `torch.compile` for the InternViT, the language model and the flow-matching integration loop (the first call compiles); `--head-dtype bfloat16` casts the action head for that path:
+The Hugging Face Hub version range provides the `hf` download command while keeping compatibility with this branch's `transformers==4.39.0`.
+
+Verify that PyTorch can see the Intel GPU before loading a checkpoint:
 
 ```bash
-python scripts/Evo1_server.py --ckpt-dir /path/to/Evo1_MetaWorld --device xpu \
+python - <<'PY'
+import torch
+print("PyTorch:", torch.__version__)
+assert hasattr(torch, "xpu") and torch.xpu.is_available(), "XPU unavailable: check the GPU driver and PyTorch installation"
+print("Intel GPU:", torch.xpu.get_device_name(0))
+PY
+```
+
+#### 3. Download a checkpoint
+
+This example uses the Meta-World checkpoint:
+
+```bash
+hf download MINT-SJTU/Evo1_MetaWorld --local-dir checkpoints/Evo1_MetaWorld
+```
+
+The checkpoint directory must contain `config.json`, `norm_stats.json`, and `mp_rank_00_model_states.pt`. The first model load also downloads the InternVL backbone and tokenizer referenced by the checkpoint, so allow network access and disk space for both downloads.
+
+#### 4. Start the inference server
+
+Start with eager inference (without compilation):
+
+```bash
+PYTHONPATH=Evo_1 python Evo_1/scripts/Evo1_server.py \
+    --ckpt-dir checkpoints/Evo1_MetaWorld \
+    --device xpu \
     --arm-key metaworld_robot --dataset-key metaworld_dataset \
+    --host 127.0.0.1 --port 9000
+```
+
+The server should report `Model running on xpu` and listen at `ws://127.0.0.1:9000`. Keep this terminal running and connect an evaluation or robot client to receive actions; starting the server alone does not run an evaluation.
+
+For another checkpoint, change `--ckpt-dir`, `--arm-key`, and `--dataset-key` to match its `norm_stats.json`. Older checkpoints, including the published Meta-World checkpoint, store state/action statistics directly under the arm key; the server accepts that layout and ignores the dataset key in that case. The Meta-World keys above are checkpoint-specific. For clients on another machine, bind with `--host 0.0.0.0` and point the client at `ws://<server-ip>:9000`.
+
+#### 5. Optional: enable compilation
+
+Stop the eager server before starting this command on the same port:
+
+```bash
+PYTHONPATH=Evo_1 python Evo_1/scripts/Evo1_server.py \
+    --ckpt-dir checkpoints/Evo1_MetaWorld \
+    --device xpu \
+    --arm-key metaworld_robot --dataset-key metaworld_dataset \
+    --host 127.0.0.1 --port 9000 \
     --compile --head-dtype bfloat16
 ```
 
-Only inference has been checked on XPU. Training is unchanged and still targets CUDA (DeepSpeed, flash-attn).
+The first inference request triggers compilation and can take substantially longer. Compilation and the BF16 action-head cast are opt-in; if compilation fails, restart with the eager command. Use `PYTHONPATH=Evo_1 python Evo_1/scripts/Evo1_server.py --help` to see all server options, including `--num-inference-timesteps` and `--compile-mode`.
+
+#### 6. Connect a Meta-World client
+
+Open a second terminal and prepare a separate simulator environment:
+
+```bash
+conda create -n Evo1_MetaWorld python=3.10 -y
+conda activate Evo1_MetaWorld
+python -m pip install mujoco metaworld websockets opencv-python packaging
+cd /path/to/Evo-1/MetaWorld_evaluation
+```
+
+Replace `/path/to/Evo-1` with your checkout path. In [mt50_evo1_client_prompt.py](MetaWorld_evaluation/mt50_evo1_client_prompt.py), set `SERVER_URL` to `ws://127.0.0.1:9000` (or your server's address), select `TARGET_LEVEL` and `EPISODES`, and set `SHOW_WINDOW = False` for a headless machine. Then run from `MetaWorld_evaluation/`, where the client reads `tasks.jsonl` and `mt50_order.json`:
+
+```bash
+python mt50_evo1_client_prompt.py
+```
+
+The simulator has its own rendering and system-library requirements; an XPU inference server does not make every simulator or robot dependency XPU-compatible. For other clients, see the benchmark sections below and use the matching checkpoint and normalization keys.
+
+#### Scope and validation
+
+- Device selection prefers CUDA, then XPU, then CPU when resolved automatically. Use `--device xpu` explicitly for Intel GPU deployment; `--device auto`, `--device cuda:0`, and `--device cpu` are also accepted. CPU is a fallback, not the intended accelerated deployment.
+- The Intel contributor reported eager and compiled inference on Arc B580, numerical comparisons with a CPU reference, and a Meta-World client smoke run. See [PR #44](https://github.com/MINT-SJTU/Evo-1/pull/44) for exact environments and results. Closed-loop benchmark success rates were not re-run, so these checks do not establish benchmark parity across backends.
+- Only inference has been checked on XPU. Training still targets CUDA (DeepSpeed and FlashAttention). Existing training instructions below describe that CUDA workflow.
 
 ----
 
@@ -118,27 +204,19 @@ pip install huggingface_hub
 hf download MINT-SJTU/Evo1_MetaWorld --local-dir /path/to/save/checkpoint/
 ```
 
-##### ✏️ 2.2 Modify config
+##### ✏️ 2.2 Configure the server and client
 
-1. Modify checkpoint dir: [Evo1_server.py](Evo_1/scripts/Evo1_server.py#L288)  
-2. Modify arm key and dataset key:  The arm_key and dataset_key used during server inference must completely match the corresponding arm-dataset keys in the norm_stats.json in checkpoint. Located in [Evo1_server.py](Evo_1/scripts/Evo1_server.py#L294)  
-```python
-arm_key = "metaworld_robot"
-dataset_key = "metaworld_dataset"
-```
-> Tips: When using the old version model checkpoints, you only need to change the `arm_key` to the key name of the `norm_stats.json` file in the model checkpoint. For the new model checkpoints trained by the new version, you need to modify both `arm_key` and `dataset_key`.
-3. (Optional) Modify server port: [Evo1_server.py](Evo_1/scripts/Evo1_server.py#L291)  
-4. (Optional) Modify client port: [mt50_evo1_client_prompt.py](MetaWorld_evaluation/mt50_evo1_client_prompt.py#L48)
+Pass the downloaded checkpoint directory with `--ckpt-dir` and select `--arm-key metaworld_robot --dataset-key metaworld_dataset`. Check these keys against the checkpoint's `norm_stats.json`, especially for older checkpoints. No server source edits are needed on this branch. Set the client's `SERVER_URL` to match `--host` / `--port`; use `127.0.0.1` for a client on the same machine.
 
 #### 3️⃣ Run Meta-World Evaluation
 
 ```bash
-# Terminal 1
-conda activate Evo1
-
-cd Evo_1
-
-python scripts/Evo1_server.py
+# Terminal 1 — from the repository root, using the XPU environment above
+conda activate Evo1_XPU
+PYTHONPATH=Evo_1 python Evo_1/scripts/Evo1_server.py \
+    --ckpt-dir /path/to/save/checkpoint/ --device xpu \
+    --arm-key metaworld_robot --dataset-key metaworld_dataset \
+    --host 127.0.0.1 --port 9000
 ```
 
 ```bash
@@ -186,35 +264,21 @@ pip install huggingface_hub
 hf download MINT-SJTU/Evo1_LIBERO --local-dir /path/to/save/checkpoint/
 ```
 
-##### ✏️ 2.2 Modify config
-1. Modify checkpoint dir: [Evo1_server.py](Evo_1/scripts/Evo1_server.py#L288)  
-2. Modify ckpt name: [libero_client_4tasks.py](LIBERO_evaluation/libero_client_4tasks.py#L24)  
-3. Modify arm key and dataset key: The arm_key and dataset_key used during server inference must completely match the corresponding arm-dataset keys in the norm_stats.json in checkpoint. Located in [Evo1_server.py](Evo_1/scripts/Evo1_server.py#L294)  
-```python
-# Specialized for different downstream tasks.
+##### ✏️ 2.2 Configure the server and client
 
-# Old version checkpoint：
-arm_key = "libero_robot"
-dataset_key = "libero_4_datasets"
+Pass the downloaded checkpoint directory with `--ckpt-dir`. Choose `--arm-key` and `--dataset-key` from its `norm_stats.json`: newer checkpoints commonly use `franka_ee_pose_delta` / `libero_10_no_noops_lerobot`, while older checkpoints may use `libero_robot` / `libero_4_datasets`. No server source edits are needed.
 
-# New version trained checkpoint:
-# Keep the same name as in your norm_stats.json, which is usually the same as the arm name in config.yaml
-arm_key = "franka_ee_pose_delta"
-dataset_key = "libero_10_no_noops_lerobot"
-```
-> Tips: When using the old version model checkpoints, you only need to change the `arm_key` to the key name of the `norm_stats.json` file in the model checkpoint. For the new model checkpoints trained by the new version, you need to modify both `arm_key` and `dataset_key`.
-4. (Optional) Modify server port: [Evo1_server.py](Evo_1/scripts/Evo1_server.py#L291)  
-5. (Optional) Modify client port: [libero_client_4tasks.py](LIBERO_evaluation/libero_client_4tasks.py#L23)  
+In [libero_client_4tasks.py](LIBERO_evaluation/libero_client_4tasks.py), set `ckpt_name` for the output logs and set `SERVER_URL` to `ws://127.0.0.1:9000` for a local server, or to your remote server's address. Match any port change with the server's `--port`.
 
 #### 3️⃣ Run LIBERO Evaluation
 
 ```bash
-# Terminal 1
-conda activate Evo1
-
-cd Evo_1
-
-python scripts/Evo1_server.py
+# Terminal 1 — from the repository root; adjust keys to your checkpoint
+conda activate Evo1_XPU
+PYTHONPATH=Evo_1 python Evo_1/scripts/Evo1_server.py \
+    --ckpt-dir /path/to/save/checkpoint/ --device xpu \
+    --arm-key franka_ee_pose_delta --dataset-key libero_10_no_noops_lerobot \
+    --host 127.0.0.1 --port 9000
 ```
 
 ```bash
@@ -245,21 +309,19 @@ LIBERO-plus model use the same Evo-1 model weight as LIBERO, you can download it
 hf download MINT-SJTU/Evo1_LIBERO --local-dir /path/to/save/checkpoint/
 ```
 
-##### ✏️ 2.2 Modify server config
+##### ✏️ 2.2 Configure the server
 
-1. Modify checkpoint dir: [Evo1_server.py](Evo_1/scripts/Evo1_server.py#L288)  
-2. Modify arm key and dataset key to match your LIBERO checkpoint's `norm_stats.json`, same as step 2.2 of the [LIBERO Benchmark](#-libero-benchmark): [Evo1_server.py](Evo_1/scripts/Evo1_server.py#L294)  
-3. (Optional) Modify server port: [Evo1_server.py](Evo_1/scripts/Evo1_server.py#L291) 
+Use `--ckpt-dir`, `--arm-key`, and `--dataset-key` as described in step 2.2 of the [LIBERO Benchmark](#-libero-benchmark), matching the checkpoint's `norm_stats.json`. Use `--port` to change the server port and update the client configuration to match. No server source edits are needed.
 
 #### 3️⃣ Run LIBERO-plus Evaluation
 
 ```bash
-# Terminal 1
-conda activate Evo1
-
-cd Evo_1
-
-python scripts/Evo1_server.py
+# Terminal 1 — from the repository root; adjust keys to your checkpoint
+conda activate Evo1_XPU
+PYTHONPATH=Evo_1 python Evo_1/scripts/Evo1_server.py \
+    --ckpt-dir /path/to/save/checkpoint/ --device xpu \
+    --arm-key franka_ee_pose_delta --dataset-key libero_10_no_noops_lerobot \
+    --host 127.0.0.1 --port 9000
 ```
 
 Open another terminal and run the evaluation script for LIBERO-plus, more specific instructions can be found in [libero-plus-eval/README.md](libero-plus-eval/README.md) Step 7. Following is an simple example of running the evaluation for the `libero_spatial` suite:
@@ -313,9 +375,9 @@ hf download MINT-SJTU/Evo1_RoboTwin2_clean --local-dir /path/to/save/checkpoint/
 
 ##### ✏️ 2.2 Modify config
 
-1. Modify checkpoint dir: [Evo1_server.py](Evo_1/scripts/Evo1_server.py#L288)
+1. Pass the downloaded checkpoint directory with `--ckpt-dir`.
 2. **`arm_key` / `dataset_key`: no server edit needed for RoboTwin.** The client sends them per request (`arm_key=aloha_joint`, per-task `dataset_key=robotwin_<task>`) and the server reads them from the payload. RoboTwin `norm_stats.json` is keyed **per task** (50 keys under `aloha_joint`), so a single fixed `dataset_key` would be wrong for 49/50 tasks — the per-request key is required.
-3. (Optional) Modify server port: [Evo1_server.py](Evo_1/scripts/Evo1_server.py#L291)
+3. (Optional) Change `--port` and the client server URL together.
 
 ##### 🔌 2.3 Install the Evo-1 policy plugin into RoboTwin
 
@@ -326,10 +388,11 @@ cp -r RoboTwin_evaluation/policy/Evo1  /path/to/RoboTwin/policy/Evo1
 #### 3️⃣ Run RoboTwin Evaluation
 
 ```bash
-# Terminal 1 — Evo-1 server (PYTHONPATH=. lets the server import scripts.* and config)
-conda activate Evo1
-cd Evo_1
-PYTHONPATH=. python scripts/Evo1_server.py
+# Terminal 1 — Evo-1 server, from the repository root
+conda activate Evo1_XPU
+PYTHONPATH=Evo_1 python Evo_1/scripts/Evo1_server.py \
+    --ckpt-dir /path/to/save/checkpoint/ --device xpu \
+    --host 127.0.0.1 --port 9000
 ```
 
 ```bash
@@ -338,7 +401,7 @@ conda activate RoboTwin
 cd /path/to/RoboTwin/policy/Evo1
 
 # Usage: bash eval.sh <task_name> [task_config] [ckpt_setting] [seed] [gpu_id] [server_url] [horizon]
-bash eval.sh place_burger_fries demo_clean step_20000 0 0 ws://0.0.0.0:9000 37
+bash eval.sh place_burger_fries demo_clean step_20000 0 0 ws://127.0.0.1:9000 37
 ```
 
 Each task runs 100 episodes with expert solvability check; results are written under `RoboTwin/eval_result/`.
